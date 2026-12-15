@@ -11,6 +11,8 @@ Replaces Daggerheart's spotlight tracker with popcorn initiative, based on
 
 ## Minion groups
 
-Living minions of the same actor and side collapse into one row ("Zombie ×6"). The group gets
-`ceil(minions / characters in combat)` turns per round. Starting a turn spends one and highlights every
-minion token in the group with the turn marker. Mark a minion defeated (skull on the row) to remove one from the group.
+At the start of each round, living minions of the same actor and side are split into squads the size of
+the party (characters in the combat). Each squad is one row ("Zombie ×5") with one turn, and starting it
+puts the turn marker on every token in the squad. 6 minions against 5 characters make a squad of 5 and a
+single minion. Mark a minion defeated (skull on the row) to remove one from its squad; squads are
+re-formed next round.

@@ -7,9 +7,34 @@ const TEMPLATES = `modules/${MODULE_ID}/templates`;
 
 const isMinion = combatant => combatant.actor?.system?.type === "minion";
 
-/** Minions of the same actor, side and visibility share one pool of turns. */
-const groupKey = combatant =>
-  isMinion(combatant) ? `${combatant.actorId}|${sideOf(combatant)}|${combatant.hidden}` : null;
+const baseKey = combatant => `${combatant.actorId}|${sideOf(combatant)}|${combatant.hidden}`;
+
+/**
+ * Split living minions of each actor/side into squads the size of the party. The first member of
+ * each squad holds its one turn. Defeated minions get no squad (-1) and no turn.
+ * @returns {Map<string, {squad: number, value: number}>} by combatant id
+ */
+const planSquads = combat => {
+  const party = Math.max(1, combat.combatants.filter(c => !c.isNPC).length);
+  const byBase = new Map();
+  const plan = new Map();
+  for (const c of combat.combatants) {
+    if (!isMinion(c)) continue;
+    if (c.isDefeated) plan.set(c.id, { squad: -1, value: 0 });
+    else byBase.set(baseKey(c), [...(byBase.get(baseKey(c)) ?? []), c]);
+  }
+  for (const members of byBase.values()) {
+    members.sort((a, b) => a.id.localeCompare(b.id));
+    members.forEach((c, i) => plan.set(c.id, { squad: Math.floor(i / party), value: i % party === 0 ? 1 : 0 }));
+  }
+  return plan;
+};
+
+const squadOf = combatant =>
+  combatant.getFlag(MODULE_ID, "squad") ?? planSquads(combatant.parent).get(combatant.id)?.squad ?? 0;
+
+/** Minions in the same squad (same actor, side and visibility) share one turn. */
+const groupKey = combatant => (isMinion(combatant) ? `${baseKey(combatant)}|${squadOf(combatant)}` : null);
 
 const groupMembers = combatant => {
   const key = groupKey(combatant);
@@ -26,13 +51,7 @@ const groupOf = combatant => {
 
 const groupPool = combatant => groupMembers(combatant).reduce((sum, m) => sum + getValue(m), 0);
 
-/** One turn per party-size worth of minions, handed out to the first members of the group. */
-const minionMax = combatant => {
-  const alive = aliveMembers(combatant).sort((a, b) => a.id.localeCompare(b.id));
-  const party = Math.max(1, combatant.parent.combatants.filter(c => !c.isNPC).length);
-  const turns = Math.ceil(alive.length / party);
-  return alive.indexOf(combatant) !== -1 && alive.indexOf(combatant) < turns ? 1 : 0;
-};
+const minionMax = combatant => planSquads(combatant.parent).get(combatant.id)?.value ?? 0;
 
 const defaultMax = combatant => {
   if (isMinion(combatant)) return minionMax(combatant);
@@ -73,14 +92,21 @@ const sideOf = combatant => {
   return { [-2]: "secret", [-1]: "enemy", 0: "neutral", 1: "friendly" }[disposition] ?? "enemy";
 };
 
-const resetActivations = (combat, round) =>
-  combat.update({
-    combatants: combat.combatants.map(c => ({
-      _id: c._id,
-      [`flags.${MODULE_ID}.activations.value`]:
-        round > 0 && !(combat.settings.skipDefeated && c.isDefeated) ? getMax(c) : 0
-    }))
+const resetActivations = (combat, round) => {
+  const plan = planSquads(combat);
+  return combat.update({
+    combatants: combat.combatants.map(c => {
+      const squad = plan.get(c.id);
+      const skip = combat.settings.skipDefeated && c.isDefeated;
+      const max = squad ? squad.value : getMax(c);
+      return {
+        _id: c._id,
+        [`flags.${MODULE_ID}.activations.value`]: round > 0 && !skip ? max : 0,
+        ...(squad && { [`flags.${MODULE_ID}.squad`]: squad.squad })
+      };
+    })
   });
+};
 
 /* -------------------------------------------- */
 /*  Turn control                                */
@@ -276,20 +302,27 @@ const groupTokenIds = combat => {
 };
 
 function patchCanvas() {
-  const Token = foundry.canvas.placeables.Token;
-  wrap(Token.prototype, "_refreshTurnMarker", function (wrapped) {
+  const { Token } = foundry.canvas.placeables;
+  const { TokenTurnMarker } = foundry.canvas.placeables.tokens;
+
+  // Same as the core method, except every token in the acting group counts as having the turn
+  Token.prototype._refreshTurnMarker = function () {
+    const markersEnabled =
+      CONFIG.Combat.settings.turnMarker.enabled &&
+      this.document.turnMarker.mode !== CONST.TOKEN_TURN_MARKER_MODES.DISABLED;
     const combat = game.combat;
-    if (!combat?.combatant || combat.combatant.tokenId === this.id || !groupTokenIds(combat).has(this.id)) {
-      return wrapped();
+    const isTurn = combat?.combatant?.tokenId === this.id || groupTokenIds(combat).has(this.id);
+
+    if (markersEnabled && isTurn) {
+      if (!this.turnMarker) this.turnMarker = this.addChildAt(new TokenTurnMarker(this), 0);
+      canvas.tokens.turnMarkers.add(this);
+      this.turnMarker.draw();
+    } else if (this.turnMarker) {
+      canvas.tokens.turnMarkers.delete(this);
+      this.turnMarker.destroy();
+      this.turnMarker = null;
     }
-    // The core check only looks at the current combatant, so present this token as the current one
-    Object.defineProperty(combat, "combatant", { configurable: true, get: () => ({ tokenId: this.id }) });
-    try {
-      return wrapped();
-    } finally {
-      delete combat.combatant;
-    }
-  });
+  };
 
   wrap(foundry.documents.Combat.prototype, "_updateTurnMarkers", function (wrapped) {
     wrapped();
