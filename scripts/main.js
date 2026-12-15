@@ -302,18 +302,25 @@ const groupTokenIds = combat => {
 };
 
 function patchCanvas() {
-  const { Token } = foundry.canvas.placeables;
+  // The system's own token class overrides _refreshTurnMarker, so patch whichever class is in use
+  const Token = CONFIG.Token.objectClass;
   const { TokenTurnMarker } = foundry.canvas.placeables.tokens;
 
-  // Same as the core method, except every token in the acting group counts as having the turn
+  // Same as the system method, except every token in the acting group counts as having the turn
   Token.prototype._refreshTurnMarker = function () {
     const markersEnabled =
       CONFIG.Combat.settings.turnMarker.enabled &&
       this.document.turnMarker.mode !== CONST.TOKEN_TURN_MARKER_MODES.DISABLED;
-    const combat = game.combat;
-    const isTurn = combat?.combatant?.tokenId === this.id || groupTokenIds(combat).has(this.id);
+    const spotlighted = game.settings
+      .get(CONFIG.DH.id, CONFIG.DH.SETTINGS.gameSettings.SpotlightTracker)
+      .spotlightedTokens.has(this.document.uuid);
 
-    if (markersEnabled && isTurn) {
+    const combat = game.combat;
+    const turnIsSet = typeof combat?.turn === "number";
+    const isTurn = combat?.combatant?.tokenId === this.id || groupTokenIds(combat).has(this.id);
+    const markerActive = markersEnabled && turnIsSet ? isTurn : spotlighted;
+
+    if (markerActive) {
       if (!this.turnMarker) this.turnMarker = this.addChildAt(new TokenTurnMarker(this), 0);
       canvas.tokens.turnMarkers.add(this);
       this.turnMarker.draw();
