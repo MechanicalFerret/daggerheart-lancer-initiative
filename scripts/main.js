@@ -5,7 +5,37 @@ const TEMPLATES = `modules/${MODULE_ID}/templates`;
 /*  Activation helpers                          */
 /* -------------------------------------------- */
 
+const isMinion = combatant => combatant.actor?.system?.type === "minion";
+
+/** Minions of the same actor, side and visibility share one pool of turns. */
+const groupKey = combatant =>
+  isMinion(combatant) ? `${combatant.actorId}|${sideOf(combatant)}|${combatant.hidden}` : null;
+
+const groupMembers = combatant => {
+  const key = groupKey(combatant);
+  return key ? (combatant.parent?.combatants.filter(m => groupKey(m) === key) ?? []) : [];
+};
+
+const aliveMembers = combatant => groupMembers(combatant).filter(m => !m.isDefeated);
+
+/** Alive members (at least 2) acting as one group, or null for a lone combatant. */
+const groupOf = combatant => {
+  const alive = aliveMembers(combatant);
+  return alive.length >= 2 ? alive : null;
+};
+
+const groupPool = combatant => groupMembers(combatant).reduce((sum, m) => sum + getValue(m), 0);
+
+/** One turn per party-size worth of minions, handed out to the first members of the group. */
+const minionMax = combatant => {
+  const alive = aliveMembers(combatant).sort((a, b) => a.id.localeCompare(b.id));
+  const party = Math.max(1, combatant.parent.combatants.filter(c => !c.isNPC).length);
+  const turns = Math.ceil(alive.length / party);
+  return alive.indexOf(combatant) !== -1 && alive.indexOf(combatant) < turns ? 1 : 0;
+};
+
 const defaultMax = combatant => {
+  if (isMinion(combatant)) return minionMax(combatant);
   if (combatant.actor?.system?.type === "solo") {
     const characters = combatant.parent?.combatants.filter(c => !c.isNPC).length ?? 0;
     return characters >= 5 ? 3 : 2;
@@ -57,9 +87,18 @@ const resetActivations = (combat, round) =>
 /* -------------------------------------------- */
 
 async function activateCombatant(combat, id) {
-  const combatant = combat.combatants.get(id);
-  if (!combatant || !getValue(combatant)) return combat;
-  const mayAct = game.user.isGM || (combat.turn == null && combatant.isOwner);
+  let leader = combat.combatants.get(id);
+  if (!leader) return combat;
+
+  // A group of minions spends one activation from whichever member holds one
+  const group = groupOf(leader);
+  const candidates = group ? groupMembers(leader) : [leader];
+  const holders = candidates.filter(m => getValue(m) > 0);
+  if (!holders.length) return combat;
+  const holder = holders.find(m => !m.isDefeated) ?? holders[0];
+  if (group && leader.isDefeated) leader = group[0];
+
+  const mayAct = game.user.isGM || (combat.turn == null && leader.isOwner);
   if (!mayAct) {
     ui.notifications.warn("DHLANCERINIT.WaitForTurn", { localize: true });
     return combat;
@@ -69,14 +108,14 @@ async function activateCombatant(combat, id) {
   try {
     const { updateCountdowns } = game.system.api.applications.ui.DhCountdowns;
     const { spotlight, characterSpotlight } = CONFIG.DH.GENERAL.countdownProgressionTypes;
-    if (combatant.actor?.type === "character") await updateCountdowns(spotlight.id, characterSpotlight.id);
+    if (leader.actor?.type === "character") await updateCountdowns(spotlight.id, characterSpotlight.id);
     else await updateCountdowns(spotlight.id);
   } catch (err) {
     console.warn(`${MODULE_ID} | Could not progress countdowns`, err);
   }
 
-  await addValue(combatant, -1);
-  const turn = combat.turns.findIndex(t => t.id === id);
+  await addValue(holder, -1);
+  const turn = combat.turns.findIndex(t => t.id === leader.id);
   return combat.update({ turn }, { direction: 1, worldTime: { delta: CONFIG.time.turnTime } });
 }
 
@@ -90,6 +129,54 @@ async function deactivateCombatant(combat, id) {
 /* -------------------------------------------- */
 /*  Tracker patches                             */
 /* -------------------------------------------- */
+
+const buildButtons = (pending, active) => {
+  const buttons = Array.from({ length: pending }, () => ({
+    icon: "fa-solid fa-circle-chevron-right",
+    action: "activateCombatantTurn",
+    tooltip: game.i18n.localize("DHLANCERINIT.StartTurn")
+  }));
+  if (active) {
+    buttons.push({
+      icon: "fa-solid fa-circle-xmark",
+      action: "deactivateCombatantTurn",
+      tooltip: game.i18n.localize("DHLANCERINIT.EndTurn")
+    });
+  }
+  return buttons;
+};
+
+/** Collapse each group of living minions into one row led by the member holding the turn. */
+function groupMinions(combat, turns) {
+  const groups = new Map();
+  const rows = [];
+  for (const turn of turns) {
+    if (!turn.groupKey || turn.isDefeated) {
+      rows.push(turn);
+      continue;
+    }
+    if (!groups.has(turn.groupKey)) {
+      const group = { members: [] };
+      groups.set(turn.groupKey, group);
+      rows.push(group);
+    }
+    groups.get(turn.groupKey).members.push(turn);
+  }
+  return rows.map(row => {
+    if (!row.members) return row;
+    const { members } = row;
+    if (members.length < 2) return members[0];
+    const leader = members.find(m => m.active) ?? members[0];
+    const combatant = combat.combatants.get(leader.id);
+    const pending = groupPool(combatant);
+    return {
+      ...leader,
+      name: `${combatant.actor?.name ?? leader.name} ×${members.length}`,
+      pending,
+      buttons: buildButtons(pending, leader.active)
+    };
+  });
+}
 
 const wrap = (proto, name, fn) => {
   const original = proto[name];
@@ -122,28 +209,19 @@ function patchTracker() {
   wrap(proto, "_prepareTurnContext", async function (wrapped, combat, combatant, index) {
     const turn = await wrapped(combat, combatant, index);
     const pending = getValue(combatant);
-    const buttons = Array.from({ length: pending }, () => ({
-      icon: "fa-solid fa-circle-chevron-right",
-      action: "activateCombatantTurn",
-      tooltip: game.i18n.localize("DHLANCERINIT.StartTurn")
-    }));
-    if (index === combat.turn) {
-      buttons.push({
-        icon: "fa-solid fa-circle-xmark",
-        action: "deactivateCombatantTurn",
-        tooltip: game.i18n.localize("DHLANCERINIT.EndTurn")
-      });
-    }
-    return { ...turn, css: `${turn.css} ${sideOf(combatant)}`, buttons, pending };
+    const buttons = buildButtons(pending, index === combat.turn);
+    return { ...turn, css: `${turn.css} ${sideOf(combatant)}`, buttons, pending, groupKey: groupKey(combatant) };
   });
 
   wrap(proto, "_prepareTrackerContext", async function (wrapped, context, options) {
     await wrapped(context, options);
     context.spotlightRequests = [];
-    if (!game.settings.get(MODULE_ID, "sortTracker")) return;
+    const sort = game.settings.get(MODULE_ID, "sortTracker");
     const rank = t => (t.active ? 0 : t.pending === 0 ? 2 : 1);
     for (const key of ["allCharacters", "friendlies", "adversaries"]) {
-      context[key] = context[key]?.toSorted((a, b) => rank(a) - rank(b));
+      if (!context[key]) continue;
+      context[key] = groupMinions(this.viewed, context[key]);
+      if (sort) context[key] = context[key].toSorted((a, b) => rank(a) - rank(b));
     }
   });
 
@@ -188,6 +266,39 @@ function patchTracker() {
 }
 
 /* -------------------------------------------- */
+/*  Canvas: highlight the whole minion group    */
+/* -------------------------------------------- */
+
+const groupTokenIds = combat => {
+  const current = combat?.combatant;
+  if (!current) return new Set();
+  return new Set(aliveMembers(current).map(m => m.tokenId));
+};
+
+function patchCanvas() {
+  const Token = foundry.canvas.placeables.Token;
+  wrap(Token.prototype, "_refreshTurnMarker", function (wrapped) {
+    const combat = game.combat;
+    if (!combat?.combatant || combat.combatant.tokenId === this.id || !groupTokenIds(combat).has(this.id)) {
+      return wrapped();
+    }
+    // The core check only looks at the current combatant, so present this token as the current one
+    Object.defineProperty(combat, "combatant", { configurable: true, get: () => ({ tokenId: this.id }) });
+    try {
+      return wrapped();
+    } finally {
+      delete combat.combatant;
+    }
+  });
+
+  wrap(foundry.documents.Combat.prototype, "_updateTurnMarkers", function (wrapped) {
+    wrapped();
+    if (!canvas.ready || !this.isView) return;
+    for (const id of groupTokenIds(this)) canvas.tokens.get(id)?.renderFlags.set({ refreshTurnMarker: true });
+  });
+}
+
+/* -------------------------------------------- */
 /*  Hooks                                       */
 /* -------------------------------------------- */
 
@@ -211,6 +322,7 @@ Hooks.once("init", async () => {
 
   await foundry.applications.handlebars.loadTemplates([`${TEMPLATES}/section.hbs`]);
   patchTracker();
+  patchCanvas();
 });
 
 Hooks.on("combatStart", (combat, data) => {

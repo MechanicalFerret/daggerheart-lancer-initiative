@@ -8,3 +8,9 @@ Replaces Daggerheart's spotlight tracker with popcorn initiative, based on
 - GM: "Next Round" refills everyone's activations. Right-click a combatant to add, remove or undo an activation.
 - Starting a turn still progresses the system's spotlight countdowns.
 - Daggerheart's spotlight requests and action-token display are hidden.
+
+## Minion groups
+
+Living minions of the same actor and side collapse into one row ("Zombie ×6"). The group gets
+`ceil(minions / characters in combat)` turns per round. Starting a turn spends one and highlights every
+minion token in the group with the turn marker. Mark a minion defeated (skull on the row) to remove one from the group.
