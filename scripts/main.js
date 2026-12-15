@@ -339,6 +339,64 @@ function patchCanvas() {
 }
 
 /* -------------------------------------------- */
+/*  Squad colors                                */
+/* -------------------------------------------- */
+
+// Plain colors, reused in order when there are more squads than colors
+const SQUAD_COLORS = ["#ff0000", "#0000ff", "#00ff00", "#ffff00", "#ff00ff", "#00ffff", "#ff8000", "#8000ff", "#ffffff"];
+
+/** Set a squad color on a token (ring if it has one, otherwise a tint), or restore it when color is null. */
+async function colorToken(token, color) {
+  const original = token.getFlag(MODULE_ID, "original");
+  const ring = token.ring.enabled;
+  const useRing = ring && game.settings.get(MODULE_ID, "colorRing");
+  const useTint = !ring && game.settings.get(MODULE_ID, "tintIcon");
+
+  if (color && (useRing || useTint)) {
+    const current = useRing ? token.ring.colors.ring?.toString() : token.texture.tint?.toString();
+    if (original && current?.toLowerCase() === color) return;
+    const update = useRing ? { "ring.colors.ring": color } : { "texture.tint": color };
+    if (!original) {
+      update[`flags.${MODULE_ID}.original`] = {
+        ring: token.ring.colors.ring?.toString() ?? null,
+        tint: token.texture.tint?.toString() ?? "#ffffff"
+      };
+    }
+    return token.update(update);
+  }
+
+  if (!original) return;
+  return token.update({
+    "ring.colors.ring": original.ring,
+    "texture.tint": original.tint,
+    [`flags.${MODULE_ID}.-=original`]: null
+  });
+}
+
+/** Give each squad of 2+ living minions its own color, and restore everything else (all of them if clear). */
+async function syncSquadColors(combat, { clear = false } = {}) {
+  if (!combat || !game.user.isActiveGM) return;
+  const squads = new Map();
+  if (!clear && combat.round > 0) {
+    for (const c of combat.combatants) {
+      if (!isMinion(c) || c.isDefeated) continue;
+      const key = groupKey(c);
+      squads.set(key, [...(squads.get(key) ?? []), c]);
+    }
+  }
+  const colors = new Map();
+  [...squads.keys()].sort().forEach((key, i) => {
+    if (squads.get(key).length >= 2) colors.set(key, SQUAD_COLORS[i % SQUAD_COLORS.length]);
+  });
+  for (const c of combat.combatants) {
+    if (!isMinion(c) || !c.token) continue;
+    await colorToken(c.token, colors.get(groupKey(c)) ?? null);
+  }
+}
+
+const queueColorSync = foundry.utils.debounce(combat => syncSquadColors(combat), 250);
+
+/* -------------------------------------------- */
 /*  Hooks                                       */
 /* -------------------------------------------- */
 
@@ -360,6 +418,17 @@ Hooks.once("init", async () => {
     onChange: () => game.combats?.render()
   });
 
+  for (const name of ["colorRing", "tintIcon"]) {
+    game.settings.register(MODULE_ID, name, {
+      name: `DHLANCERINIT.Setting.${name}.name`,
+      hint: `DHLANCERINIT.Setting.${name}.hint`,
+      scope: "world",
+      config: true,
+      type: new foundry.data.fields.BooleanField({ initial: true }),
+      onChange: () => syncSquadColors(game.combat)
+    });
+  }
+
   await foundry.applications.handlebars.loadTemplates([`${TEMPLATES}/section.hbs`]);
   patchTracker();
   patchCanvas();
@@ -377,3 +446,9 @@ Hooks.on("combatRound", (combat, data, options) => {
   options.worldTime.delta = CONFIG.time.roundTime * options.direction;
   resetActivations(combat, data.round);
 });
+
+Hooks.on("updateCombatant", combatant => queueColorSync(combatant.parent));
+Hooks.on("createCombatant", combatant => queueColorSync(combatant.parent));
+Hooks.on("deleteCombatant", combatant => queueColorSync(combatant.parent));
+Hooks.on("updateCombat", combat => queueColorSync(combat));
+Hooks.on("deleteCombat", combat => syncSquadColors(combat, { clear: true }));

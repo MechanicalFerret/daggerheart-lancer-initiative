@@ -16,3 +16,7 @@ the party (characters in the combat). Each squad is one row ("Zombie ×5") with 
 puts the turn marker on every token in the squad. 6 minions against 5 characters make a squad of 5 and a
 single minion. Mark a minion defeated (skull on the row) to remove one from its squad; squads are
 re-formed next round.
+
+Each squad of 2+ living minions also gets a plain color (red, blue, green, ...; reused if there are more squads than colors).
+Tokens with a ring get that ring color, tokens without get their icon tinted. Originals are restored when the squad breaks up or
+combat ends. Both can be turned off in module settings.
