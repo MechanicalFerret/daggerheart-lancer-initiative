@@ -1,0 +1,13 @@
+{
+  "DHLANCERINIT.Setting.formula.name": "Activations Formula",
+  "DHLANCERINIT.Setting.formula.hint": "Number of activations each combatant gets per round. Must be a fixed number or formula that can use actor roll data, e.g. 1 or 1 + @tier.",
+  "DHLANCERINIT.Setting.sort.name": "Sort the Tracker",
+  "DHLANCERINIT.Setting.sort.hint": "Move the acting combatant to the top of its group and combatants with no activations left to the bottom.",
+  "DHLANCERINIT.AddActivation": "Add Activation",
+  "DHLANCERINIT.RemoveActivation": "Remove Activation",
+  "DHLANCERINIT.UndoActivation": "Undo Activation",
+  "DHLANCERINIT.StartTurn": "Start Turn",
+  "DHLANCERINIT.EndTurn": "End Turn",
+  "DHLANCERINIT.WaitForTurn": "Another combatant is still acting. End their turn first.",
+  "DHLANCERINIT.Round": "Round {round}"
+}

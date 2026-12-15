@@ -1,0 +1,50 @@
+.dh-lancer-initiative {
+  --dhli-player: #44abe0;
+  --dhli-friendly: #44abe0;
+  --dhli-neutral: #146464;
+  --dhli-enemy: #d98f30;
+  --dhli-secret: #552f8c;
+  --dhli-done: #aaaaaa;
+  --dhli-icon-size: 1.5rem;
+}
+
+.dh-lancer-initiative li.combatant {
+  --dhli-color: var(--dhli-enemy);
+  border-left: 3px solid var(--dhli-color);
+  border-right: 3px solid var(--dhli-color);
+}
+
+.dh-lancer-initiative li.combatant.player { --dhli-color: var(--dhli-player); }
+.dh-lancer-initiative li.combatant.friendly { --dhli-color: var(--dhli-friendly); }
+.dh-lancer-initiative li.combatant.neutral { --dhli-color: var(--dhli-neutral); }
+.dh-lancer-initiative li.combatant.enemy { --dhli-color: var(--dhli-enemy); }
+.dh-lancer-initiative li.combatant.secret { --dhli-color: var(--dhli-secret); }
+
+.dh-lancer-initiative li.combatant .token-initiative {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.dh-lancer-initiative li.combatant .token-initiative button {
+  font-size: var(--dhli-icon-size);
+  color: var(--dhli-color);
+  background: unset;
+  filter: none;
+}
+
+.dh-lancer-initiative li.combatant .token-initiative button:hover {
+  background: var(--button-hover-background-color);
+  color: var(--button-hover-text-color);
+  transition: background-color 0.5s, border-color 0.5s;
+}
+
+.dh-lancer-initiative li.combatant.active .token-initiative button[data-action="deactivateCombatantTurn"] {
+  color: var(--dhli-done);
+}
+
+.dh-lancer-initiative .dhli-round {
+  margin: 0.25rem 0 0.5rem;
+  text-align: center;
+  font-size: var(--font-size-20);
+}
