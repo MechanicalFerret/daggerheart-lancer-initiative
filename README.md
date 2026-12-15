@@ -19,11 +19,12 @@ Known gap: effects with "act" duration don't expire on turn start, because the s
 
 ## Installation
 
-Requires Foundry VTT v14 and the Daggerheart system 2.13.0 or later.
+1. In Foundry, go to Add-on Modules > Install Module.
+2. Paste this into Manifest URL:
+   ```
+   https://github.com/MechanicalFerret/daggerheart-lancer-initiative/releases/latest/download/module.json
+   ```
+3. Enable Daggerheart: Lancer Initiative in your world.
+4. Optional: adjust the activations formula, tracker sorting and squad color options under Settings > Configure Settings > Module Settings.
 
-1. Copy or symlink this folder into your Foundry `Data/modules/` directory, named exactly `daggerheart-lancer-initiative`.
-2. Restart Foundry (or reload the setup screen).
-3. Open your Daggerheart world, go to Settings → Manage Modules, enable **Daggerheart: Lancer Initiative**, and save.
-4. Optional: adjust the activations formula, tracker sorting and squad color options under Settings → Configure Settings → Module Settings.
-
-The GM must be logged in for squad colors to apply.
+Requires Foundry v14 and Daggerheart 2.13.0 or later. The GM must be logged in for squad colors to apply.
