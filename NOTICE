@@ -1,0 +1,14 @@
+Daggerheart: Lancer Initiative
+
+This module is derived from Lancer Initiative by Bolts
+(https://codeberg.org/Bolts/lancer-initiative), licensed under the Apache License 2.0.
+See LICENSE for the full text.
+
+Changes from the original:
+- Rewritten for the Daggerheart system and its combat tracker; no longer requires libWrapper
+  and no longer adds the original's icon settings menu or initiative rolling.
+- Replaces Daggerheart's spotlight system with popcorn activations.
+- Solo adversaries default to 2 activations (3 with 5+ characters in the combat).
+- Minions are grouped into party-sized squads with shared turns, canvas turn markers
+  for the whole squad, and per-squad token ring colors or tints.
+- Added a round counter and Daggerheart countdown integration.

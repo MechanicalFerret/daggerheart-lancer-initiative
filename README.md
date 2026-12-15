@@ -1,7 +1,7 @@
 # Daggerheart: Lancer Initiative
 
 Replaces Daggerheart's spotlight tracker with popcorn initiative, based on
-[Lancer Initiative](https://codeberg.org/Bolts/lancer-initiative) by Bolts (Apache-2.0).
+[Lancer Initiative](https://codeberg.org/Bolts/lancer-initiative) by Bolts (Apache-2.0). Licensed under Apache-2.0; see `LICENSE` and `NOTICE`.
 
 ## Features
 
