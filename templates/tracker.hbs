@@ -3,7 +3,7 @@
         <h3 class="dhli-round">{{localize "DHLANCERINIT.Round" round=combat.round}}</h3>
     {{/if}}
     {{#if (gt this.allCharacters.length 0)}}
-        {{> 'modules/daggerheart-lancer-initiative/templates/section.hbs' this title=(localize "DAGGERHEART.GENERAL.Character.plural") turns=this.allCharacters}}
+        {{> 'modules/daggerheart-lancer-initiative/templates/section.hbs' this title=(localize "DAGGERHEART.GENERAL.Character.plural") turns=this.allCharacters showBonus=true}}
     {{/if}}
     {{#if (gt this.friendlies.length 0)}}
         {{> 'modules/daggerheart-lancer-initiative/templates/section.hbs' this title=(localize "DAGGERHEART.APPLICATIONS.CombatTracker.adversaryCategories.friendly") turns=this.friendlies}}

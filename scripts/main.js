@@ -5,13 +5,37 @@ const TEMPLATES = `modules/${MODULE_ID}/templates`;
 /*  Activation helpers                          */
 /* -------------------------------------------- */
 
+/** Defeated in the tracker, or carrying one of the system's unconscious/defeated/dead conditions. */
+const isDown = combatant => {
+  if (combatant.isDefeated) return true;
+  const { unconscious, defeated, dead } = CONFIG.DH?.GENERAL?.conditions ?? {};
+  return [unconscious, defeated, dead].some(c => c && combatant.actor?.statuses?.has(c.id));
+};
+
+const sideOf = combatant => {
+  const disposition =
+    combatant.token?.disposition ?? combatant.actor?.prototypeToken.disposition ?? CONST.TOKEN_DISPOSITIONS.HOSTILE;
+  if (!combatant.isNPC) return "player";
+  return { [-2]: "secret", [-1]: "enemy", 0: "neutral", 1: "friendly" }[disposition] ?? "enemy";
+};
+
 const isMinion = combatant => combatant.actor?.system?.type === "minion";
 
 const baseKey = combatant => `${combatant.actorId}|${sideOf(combatant)}|${combatant.hidden}`;
 
+const centerOf = combatant => {
+  const token = combatant.token;
+  if (!token) return null;
+  const size = token.parent?.grid?.size ?? canvas.grid.size;
+  return { x: token.x + (token.width * size) / 2, y: token.y + (token.height * size) / 2 };
+};
+
+const distance = (a, b) => (a && b ? Math.hypot(a.x - b.x, a.y - b.y) : Infinity);
+
 /**
- * Split living minions of each actor/side into squads the size of the party. The first member of
- * each squad holds its one turn. Defeated minions get no squad (-1) and no turn.
+ * Split living minions of each actor/side into squads the size of the party. Each squad is led by
+ * the first remaining minion and filled with the minions closest to that leader; the leader holds
+ * the squad's one turn. Defeated minions get no squad (-1) and no turn.
  * @returns {Map<string, {squad: number, value: number}>} by combatant id
  */
 const planSquads = combat => {
@@ -20,12 +44,27 @@ const planSquads = combat => {
   const plan = new Map();
   for (const c of combat.combatants) {
     if (!isMinion(c)) continue;
-    if (c.isDefeated) plan.set(c.id, { squad: -1, value: 0 });
+    if (isDown(c)) plan.set(c.id, { squad: -1, value: 0 });
     else byBase.set(baseKey(c), [...(byBase.get(baseKey(c)) ?? []), c]);
   }
   for (const members of byBase.values()) {
-    members.sort((a, b) => a.id.localeCompare(b.id));
-    members.forEach((c, i) => plan.set(c.id, { squad: Math.floor(i / party), value: i % party === 0 ? 1 : 0 }));
+    const remaining = members.sort((a, b) => a.id.localeCompare(b.id));
+    let squad = 0;
+    while (remaining.length) {
+      const leader = remaining.shift();
+      const origin = centerOf(leader);
+      const nearest = remaining
+        .map(m => ({ m, d: distance(origin, centerOf(m)) }))
+        .sort((a, b) => a.d - b.d || a.m.id.localeCompare(b.m.id))
+        .slice(0, party - 1)
+        .map(x => x.m);
+      plan.set(leader.id, { squad, value: 1 });
+      for (const m of nearest) {
+        plan.set(m.id, { squad, value: 0 });
+        remaining.splice(remaining.indexOf(m), 1);
+      }
+      squad++;
+    }
   }
   return plan;
 };
@@ -41,7 +80,7 @@ const groupMembers = combatant => {
   return key ? (combatant.parent?.combatants.filter(m => groupKey(m) === key) ?? []) : [];
 };
 
-const aliveMembers = combatant => groupMembers(combatant).filter(m => !m.isDefeated);
+const aliveMembers = combatant => groupMembers(combatant).filter(m => !isDown(m));
 
 /** Alive members (at least 2) acting as one group, or null for a lone combatant. */
 const groupOf = combatant => {
@@ -85,19 +124,49 @@ const addMax = (combatant, n) => {
   });
 };
 
-const sideOf = combatant => {
-  const disposition =
-    combatant.token?.disposition ?? combatant.actor?.prototypeToken.disposition ?? CONST.TOKEN_DISPOSITIONS.HOSTILE;
-  if (!combatant.isNPC) return "player";
-  return { [-2]: "secret", [-1]: "enemy", 0: "neutral", 1: "friendly" }[disposition] ?? "enemy";
+/**
+ * Weight of the opposition: each non-friendly adversary counts as 1, except that minions
+ * count once per squad (a party-sized group of minions counts as 1).
+ */
+const adversaryWeight = (combat, plan = planSquads(combat)) => {
+  let weight = 0;
+  const squads = new Set();
+  for (const c of combat.combatants) {
+    if (!c.isNPC || isDown(c) || sideOf(c) === "friendly") continue;
+    if (isMinion(c)) squads.add(`${baseKey(c)}|${plan.get(c.id)?.squad}`);
+    else weight++;
+  }
+  return weight + squads.size;
 };
+
+/** One bonus activation at double the party size, plus one more for each further party-size of opposition. */
+const autoBonus = (combat, plan = planSquads(combat), round = combat.round) => {
+  if (!game.settings.get(MODULE_ID, "autoBonus") || !(round > 0)) return 0;
+  const party = combat.combatants.filter(c => !c.isNPC).length;
+  const weight = party > 0 ? adversaryWeight(combat, plan) : 0;
+  return weight >= party * 2 ? 1 + Math.floor((weight - party * 2) / party) : 0;
+};
+
+/**
+ * Bonus activations = what the opposition earned at the start of the round (minus any of those already
+ * spent this round) + the GM's adjustment, which carries over between rounds. The earned part is stored
+ * when a round starts, so only round changes affect it; until then it falls back to the live value.
+ */
+const earnedBonus = combat => combat.getFlag(MODULE_ID, "bonusAuto") ?? autoBonus(combat);
+
+const autoLeft = combat =>
+  combat ? earnedBonus(combat) - (combat.getFlag(MODULE_ID, "bonusAutoSpent") ?? 0) : 0;
+
+const getBonus = combat => Math.max(0, autoLeft(combat) + (combat?.getFlag(MODULE_ID, "bonusAdjust") ?? 0));
 
 const resetActivations = (combat, round) => {
   const plan = planSquads(combat);
   return combat.update({
+    [`flags.${MODULE_ID}.bonusAuto`]: autoBonus(combat, plan, round),
+    [`flags.${MODULE_ID}.bonusAutoSpent`]: 0,
     combatants: combat.combatants.map(c => {
       const squad = plan.get(c.id);
-      const skip = combat.settings.skipDefeated && c.isDefeated;
+      const skip = combat.settings.skipDefeated && isDown(c);
       const max = squad ? squad.value : getMax(c);
       return {
         _id: c._id,
@@ -112,6 +181,18 @@ const resetActivations = (combat, round) => {
 /*  Turn control                                */
 /* -------------------------------------------- */
 
+/** Keep the system's per-spotlight countdown progression. */
+async function progressCountdowns(combatant) {
+  try {
+    const { updateCountdowns } = game.system.api.applications.ui.DhCountdowns;
+    const { spotlight, characterSpotlight } = CONFIG.DH.GENERAL.countdownProgressionTypes;
+    if (combatant.actor?.type === "character") await updateCountdowns(spotlight.id, characterSpotlight.id);
+    else await updateCountdowns(spotlight.id);
+  } catch (err) {
+    console.warn(`${MODULE_ID} | Could not progress countdowns`, err);
+  }
+}
+
 async function activateCombatant(combat, id) {
   let leader = combat.combatants.get(id);
   if (!leader) return combat;
@@ -121,8 +202,8 @@ async function activateCombatant(combat, id) {
   const candidates = group ? groupMembers(leader) : [leader];
   const holders = candidates.filter(m => getValue(m) > 0);
   if (!holders.length) return combat;
-  const holder = holders.find(m => !m.isDefeated) ?? holders[0];
-  if (group && leader.isDefeated) leader = group[0];
+  const holder = holders.find(m => !isDown(m)) ?? holders[0];
+  if (group && isDown(leader)) leader = group[0];
 
   const mayAct = game.user.isGM || (combat.turn == null && leader.isOwner);
   if (!mayAct) {
@@ -130,16 +211,7 @@ async function activateCombatant(combat, id) {
     return combat;
   }
 
-  // Keep the system's per-spotlight countdown progression
-  try {
-    const { updateCountdowns } = game.system.api.applications.ui.DhCountdowns;
-    const { spotlight, characterSpotlight } = CONFIG.DH.GENERAL.countdownProgressionTypes;
-    if (leader.actor?.type === "character") await updateCountdowns(spotlight.id, characterSpotlight.id);
-    else await updateCountdowns(spotlight.id);
-  } catch (err) {
-    console.warn(`${MODULE_ID} | Could not progress countdowns`, err);
-  }
-
+  await progressCountdowns(leader);
   await addValue(holder, -1);
   const turn = combat.turns.findIndex(t => t.id === leader.id);
   return combat.update({ turn }, { direction: 1, worldTime: { delta: CONFIG.time.turnTime } });
@@ -150,6 +222,64 @@ async function deactivateCombatant(combat, id) {
   if (turn !== combat.turn) return combat;
   if (!combat.turns[turn].isOwner && !game.user.isGM) return combat;
   return combat.update({ turn: null }, { direction: 0, worldTime: { delta: 0 } });
+}
+
+/* -------------------------------------------- */
+/*  Bonus activations                           */
+/* -------------------------------------------- */
+
+const SOCKET = `module.${MODULE_ID}`;
+
+/** GM side: spend one bonus activation to give a character an extra turn. */
+async function runBonusTurn(combat, combatantId) {
+  const combatant = combat?.combatants.get(combatantId);
+  if (!combatant || combatant.isNPC || getBonus(combat) < 1) return combat;
+  await progressCountdowns(combatant);
+  const turn = combat.turns.findIndex(t => t.id === combatant.id);
+  // Spend what the opposition earned first, then the GM's adjustment
+  const spend =
+    autoLeft(combat) > 0
+      ? { [`flags.${MODULE_ID}.bonusAutoSpent`]: (combat.getFlag(MODULE_ID, "bonusAutoSpent") ?? 0) + 1 }
+      : { [`flags.${MODULE_ID}.bonusAdjust`]: (combat.getFlag(MODULE_ID, "bonusAdjust") ?? 0) - 1 };
+  return combat.update({ turn, ...spend }, { direction: 1, worldTime: { delta: CONFIG.time.turnTime } });
+}
+
+/** GM: change the adjustment added to the opposition-earned bonus. */
+async function adjustBonus(combat, delta) {
+  if (!game.user.isGM || (delta < 0 && getBonus(combat) < 1)) return;
+  return combat.setFlag(MODULE_ID, "bonusAdjust", (combat.getFlag(MODULE_ID, "bonusAdjust") ?? 0) + delta);
+}
+
+/** Pick which character takes the bonus turn, then spend the bonus (players ask the GM to do it). */
+async function spendBonus(combat) {
+  if (!combat || getBonus(combat) < 1) return;
+  if (!game.user.isGM && combat.turn != null) {
+    ui.notifications.warn("DHLANCERINIT.WaitForTurn", { localize: true });
+    return;
+  }
+  const options = combat.combatants.filter(c => !c.isNPC && !isDown(c) && (game.user.isGM || c.isOwner));
+  if (!options.length) return;
+  const id =
+    options.length === 1
+      ? options[0].id
+      : await foundry.applications.api.DialogV2.wait({
+          window: { title: "DHLANCERINIT.Bonus.pick" },
+          content: `<p>${game.i18n.localize("DHLANCERINIT.Bonus.pickHint")}</p>`,
+          buttons: options.map(c => ({ action: c.id, label: c.name })),
+          rejectClose: false
+        });
+  if (!id) return;
+  if (game.user.isGM) return runBonusTurn(combat, id);
+  game.socket.emit(SOCKET, { type: "bonusTurn", combatId: combat.id, combatantId: id, userId: game.user.id });
+}
+
+function onSocket(data) {
+  if (!game.user.isActiveGM || data?.type !== "bonusTurn") return;
+  const combat = game.combats.get(data.combatId);
+  const combatant = combat?.combatants.get(data.combatantId);
+  // Only allow a player to spend it on their own character, and only when nobody is acting
+  if (!combatant?.testUserPermission(game.users.get(data.userId), "OWNER") || combat.turn != null) return;
+  runBonusTurn(combat, data.combatantId);
 }
 
 /* -------------------------------------------- */
@@ -227,6 +357,18 @@ function patchTracker() {
       event.stopPropagation();
       const { combatantId } = target.closest("[data-combatant-id]").dataset;
       return deactivateCombatant(this.viewed, combatantId);
+    },
+    spendBonus: function (event) {
+      event.stopPropagation();
+      return spendBonus(this.viewed);
+    },
+    addBonus: function (event) {
+      event.stopPropagation();
+      return adjustBonus(this.viewed, 1);
+    },
+    removeBonus: function (event) {
+      event.stopPropagation();
+      return adjustBonus(this.viewed, -1);
     }
   });
 
@@ -242,11 +384,19 @@ function patchTracker() {
   wrap(proto, "_prepareTrackerContext", async function (wrapped, context, options) {
     await wrapped(context, options);
     context.spotlightRequests = [];
+    const viewed = this.viewed;
+    if (viewed?.round > 0 && game.user.isGM && viewed.getFlag(MODULE_ID, "bonusAuto") === undefined) {
+      viewed.setFlag(MODULE_ID, "bonusAuto", autoBonus(viewed));
+    }
+    context.bonus = {
+      show: viewed?.round > 0,
+      buttons: Array.from({ length: getBonus(viewed) }, () => ({ tooltip: game.i18n.localize("DHLANCERINIT.Bonus.spend") }))
+    };
     const sort = game.settings.get(MODULE_ID, "sortTracker");
     const rank = t => (t.active ? 0 : t.pending === 0 ? 2 : 1);
     for (const key of ["allCharacters", "friendlies", "adversaries"]) {
       if (!context[key]) continue;
-      context[key] = groupMinions(this.viewed, context[key]);
+      context[key] = groupMinions(viewed, context[key]);
       if (sort) context[key] = context[key].toSorted((a, b) => rank(a) - rank(b));
     }
   });
@@ -379,7 +529,7 @@ async function syncSquadColors(combat, { clear = false } = {}) {
   const squads = new Map();
   if (!clear && combat.round > 0) {
     for (const c of combat.combatants) {
-      if (!isMinion(c) || c.isDefeated) continue;
+      if (!isMinion(c) || isDown(c)) continue;
       const key = groupKey(c);
       squads.set(key, [...(squads.get(key) ?? []), c]);
     }
@@ -429,6 +579,14 @@ Hooks.once("init", async () => {
     });
   }
 
+  game.settings.register(MODULE_ID, "autoBonus", {
+    name: "DHLANCERINIT.Setting.autoBonus.name",
+    hint: "DHLANCERINIT.Setting.autoBonus.hint",
+    scope: "world",
+    config: true,
+    type: new foundry.data.fields.BooleanField({ initial: true })
+  });
+
   await foundry.applications.handlebars.loadTemplates([`${TEMPLATES}/section.hbs`]);
   patchTracker();
   patchCanvas();
@@ -452,3 +610,5 @@ Hooks.on("createCombatant", combatant => queueColorSync(combatant.parent));
 Hooks.on("deleteCombatant", combatant => queueColorSync(combatant.parent));
 Hooks.on("updateCombat", combat => queueColorSync(combat));
 Hooks.on("deleteCombat", combat => syncSquadColors(combat, { clear: true }));
+
+Hooks.once("ready", () => game.socket.on(SOCKET, onSocket));

@@ -13,5 +13,13 @@
   "DHLANCERINIT.StartTurn": "Start Turn",
   "DHLANCERINIT.EndTurn": "End Turn",
   "DHLANCERINIT.WaitForTurn": "Another combatant is still acting. End their turn first.",
-  "DHLANCERINIT.Round": "Round {round}"
+  "DHLANCERINIT.Round": "Round {round}",
+  "DHLANCERINIT.Bonus.label": "Bonus Activations",
+  "DHLANCERINIT.Bonus.spend": "Spend a bonus activation for an extra character turn",
+  "DHLANCERINIT.Bonus.add": "Add Bonus Activation",
+  "DHLANCERINIT.Bonus.remove": "Remove Bonus Activation",
+  "DHLANCERINIT.Bonus.pick": "Bonus Activation",
+  "DHLANCERINIT.Bonus.pickHint": "Who takes the extra turn?",
+  "DHLANCERINIT.Setting.autoBonus.name": "(Optional Rule) Bonus Activation When Outnumbered",
+  "DHLANCERINIT.Setting.autoBonus.hint": "At the start of each round, the party earns bonus activations from the opposition: 1 at double the party size, plus 1 for each further party-size of opposition. A party-sized group of minions counts as 1, and defeated creatures do not count. The count only changes when a round starts. The GM's +/- adjustment is added to this and carries over between rounds."
 }

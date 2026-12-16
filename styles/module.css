@@ -48,3 +48,38 @@
   text-align: center;
   font-size: var(--font-size-20);
 }
+
+.dh-lancer-initiative .dhli-bonus {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.25rem 0.25rem;
+}
+
+.dh-lancer-initiative .dhli-bonus-label {
+  font-weight: bold;
+}
+
+.dh-lancer-initiative .dhli-bonus-icons {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0.125rem;
+}
+
+.dh-lancer-initiative .dhli-bonus-icons button {
+  font-size: var(--dhli-icon-size);
+  color: var(--dhli-player);
+  background: unset;
+  filter: none;
+}
+
+.dh-lancer-initiative .dhli-bonus-icons button:hover {
+  background: var(--button-hover-background-color);
+  color: var(--button-hover-text-color);
+}
+
+.dh-lancer-initiative .dhli-bonus-controls {
+  display: flex;
+  gap: 0.25rem;
+}
